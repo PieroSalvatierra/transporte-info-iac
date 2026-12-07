@@ -43,11 +43,12 @@ module "transporte" {
   vpc_cidr             = "10.2.0.0/16"
   public_subnet_cidrs  = ["10.2.1.0/24", "10.2.2.0/24"]
   private_subnet_cidrs = ["10.2.11.0/24", "10.2.12.0/24"]
+  enable_nat_gateway   = true # lo exige el diagrama de arquitectura
   single_nat_gateway   = false
 
   # Aplicación
   incident_ttl_days = 14
-  demo_data         = true
+  demo_data         = false # sin rutas ficticias en producción
 
   # API / seguridad / observabilidad
   api_throttling_rate_limit  = 2000
