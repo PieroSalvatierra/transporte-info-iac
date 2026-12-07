@@ -79,12 +79,22 @@ resource "aws_route_table" "private" {
   count  = 2
   vpc_id = aws_vpc.this.id
 
-  route {
-    cidr_block     = "0.0.0.0/0"
-    nat_gateway_id = aws_nat_gateway.this[var.single_nat_gateway ? 0 : count.index].id
-  }
+  # Sin NAT: route = [] hace que Terraform quite la ruta 0.0.0.0/0 en línea que
+  # dejaban las versiones anteriores. Con NAT: null deja la ruta a aws_route.
+  route = var.enable_nat_gateway ? null : []
 
   tags = { Name = "${local.name}-private-rt-${count.index == 0 ? "a" : "b"}" }
+}
+
+# Salida a Internet solo si hay NAT. Sin NAT, las Lambdas llegan a DynamoDB,
+# SQS y SNS por los VPC Endpoints. Va como recurso aparte (no bloque "route"
+# en línea) para que Terraform borre la ruta al desactivar el NAT.
+resource "aws_route" "private_nat" {
+  count = var.enable_nat_gateway ? 2 : 0
+
+  route_table_id         = aws_route_table.private[count.index].id
+  destination_cidr_block = "0.0.0.0/0"
+  nat_gateway_id         = aws_nat_gateway.this[var.single_nat_gateway ? 0 : count.index].id
 }
 
 resource "aws_route_table_association" "private" {
