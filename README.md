@@ -25,14 +25,14 @@ Todo se despliega con Terraform en **tres entornos independientes: DEV, QA y PRO
 | 7 | `notificador-lambda` lee SQS y publica en **SNS** con el atributo `ruta`; cada suscriptor solo recibe los avisos de sus rutas favoritas. |
 | – | Si un mensaje falla 3 veces va a la **DLQ** y una alarma de **CloudWatch** avisa por SNS. |
 
-Las Lambdas corren en **subredes privadas de 2 zonas de disponibilidad** y llegan a DynamoDB (Gateway Endpoint), SQS y SNS (Interface Endpoints) sin salir a Internet.
+Las Lambdas (runtime **Node.js 24**, `nodejs24.x`) corren en **subredes privadas de 2 zonas de disponibilidad** y llegan a DynamoDB (Gateway Endpoint), SQS y SNS (Interface Endpoints) sin salir a Internet. Los NAT Gateways se crean porque los pide el diagrama, aunque las Lambdas no los usan.
 
 ## Estructura
 
 ```
 modules/transporte/   Módulo único con todos los recursos (red, DynamoDB, SQS/SNS, Cognito, API, Lambdas, CloudFront, WAF, alarmas)
 envs/dev|qa|prod/     Un entorno = una carpeta, con su propio estado y valores
-lambdas/src/          Código Node.js 20 de las 4 funciones (sin dependencias: usa el SDK incluido en Lambda)
+lambdas/src/          Código Node.js 24 de las 4 funciones (sin dependencias: usa el SDK incluido en Lambda)
 frontend/             Web estática (index.html, app.js, styles.css); Terraform genera config.js con las URLs reales
 scripts/              crear-usuarios y probar (PowerShell y bash)
 tests/run.js          Pruebas de las Lambdas con AWS simulado (node tests/run.js)
@@ -103,15 +103,16 @@ Repite en cada entorno desplegado y guarda la captura de `Destroy complete! Reso
 
 - CloudFront tarda varios minutos en eliminarse.
 - Las Lambdas en VPC dejan interfaces de red que AWS libera con retraso: si `destroy` falla con `DependencyViolation` (subred o grupo de seguridad), **espera 15–20 minutos y vuelve a ejecutar `terraform destroy`**.
-- Verifica en la consola que no queden VPC, NAT Gateways, Elastic IPs, endpoints ni la distribución de CloudFront.
+- Verifica en la consola que no queden VPC, endpoints ni la distribución de CloudFront (y NAT Gateways / Elastic IPs si activaste `enable_nat_gateway`).
 
-> **Costo:** cada NAT Gateway (~0,045 USD/h) y los Interface Endpoints de SQS y SNS cobran por hora aunque no haya tráfico. Despliega un entorno a la vez y destrúyelo al terminar.
+> **Costo:** los Interface Endpoints de SQS y SNS cobran por hora aunque no haya tráfico (y cada NAT Gateway, ~0,045 USD/h, si lo activas). Despliega un entorno a la vez y destrúyelo al terminar.
 
 ## Cambios y decisiones respecto al diagrama
 
 - **WAF** protege el sitio web (CloudFront). El API se protege con el autorizador JWT de Cognito y límites de peticiones.
 - **Sin Route 53**: se usa el dominio de CloudFront. Para un dominio propio habría que añadir la zona y un certificado.
-- **NAT Gateways**: se mantienen como en la arquitectura de referencia, aunque las Lambdas solo usan endpoints. DEV usa un solo NAT para ahorrar.
+- **NAT Gateways**: se mantienen como en el diagrama (`enable_nat_gateway = true`; DEV usa uno solo), aunque las Lambdas solo salen por los VPC Endpoints. Para ahorrar, pon `enable_nat_gateway = false` en `envs/<entorno>/main.tf`.
+- **Datos de ejemplo**: DEV y QA cargan 3 rutas de demostración; PROD no (`demo_data = false`).
 - **Inicio de sesión** con el flujo implícito de Cognito (simple para un curso). En producción real conviene *authorization code + PKCE*.
 - **Avisos**: una suscripción de correo por usuario con política de filtro `ruta`. SNS exige que el usuario confirme su correo; si actualiza favoritos antes de confirmar, el filtro se aplica al confirmar la primera suscripción.
 - **Listado de rutas** con `Scan` de DynamoDB: adecuado para un catálogo pequeño; para miles de rutas se usaría un índice por zona.
@@ -122,53 +123,32 @@ Repite en cada entorno desplegado y guarda la captura de `Destroy complete! Reso
 
 Buckets privados con cifrado y solo TLS; acceso a S3 únicamente vía CloudFront (OAC); DynamoDB cifrada con recuperación a un punto en el tiempo; SQS cifrada; validación y limpieza de todas las entradas; la web escribe los datos con `textContent` (sin XSS); roles que no pueden elevarse (los grupos solo los asigna un administrador).
 
-## Automatización con GitHub Actions y AWS OIDC
+## Automatización con GitHub Actions
 
-El proyecto permite validar la infraestructura de Terraform desde GitHub Actions y autenticarse con AWS mediante OpenID Connect (OIDC).
+### Qué hace hoy el CI
 
-### Autenticación segura
+El workflow `.github/workflows/validate.yml` se ejecuta con cada push a la rama `development` (o a mano con *workflow_dispatch*) y:
 
-La autenticación entre GitHub Actions y AWS utiliza un proveedor de identidad OIDC y un rol de IAM. Este mecanismo permite obtener credenciales temporales sin almacenar claves de acceso permanentes de AWS en el repositorio.
+1. Comprueba el formato con `terraform fmt -check -recursive`.
+2. Ejecuta `terraform init -backend=false` y `terraform validate` sobre `envs/dev`.
+3. Ejecuta las pruebas de las Lambdas (`node tests/run.js`) con Node.js 24.
 
-La configuración debe restringir la confianza al repositorio y a las ramas o entornos autorizados.
+No se conecta a AWS: no usa credenciales ni OIDC, no lee el estado y no ejecuta `plan` ni `apply`.
 
-### Variables de GitHub Actions
+### Estado de Terraform
 
-En el repositorio, acceder a:
+El estado es **local**: cada entorno guarda su `terraform.tfstate` en la carpeta `envs/<entorno>` de quien ejecuta `apply` (está en `.gitignore`). El bloque `backend "s3"` de cada `envs/*/main.tf` está comentado. Para usar estado remoto:
 
-`Settings → Secrets and variables → Actions`
+1. Crea un bucket S3 privado con versionado (por ejemplo `transporte-info-tfstate-<id-de-cuenta>`).
+2. Descomenta el bloque `backend "s3"`, pon el nombre del bucket y añade `use_lockfile = true` para bloquear el estado.
+3. Ejecuta `terraform init -migrate-state` en cada entorno.
 
-Configurar las variables necesarias para el workflow:
+### Pendiente: autenticación con AWS por OIDC
 
-| Variable | Descripción | Ejemplo o valor |
-|---|---|---|
-| `AWS_REGION` | Región de AWS utilizada por Terraform | `us-east-2` |
-| `TF_STATE_BUCKET` | Nombre del bucket S3 para el estado remoto | transporte-info-tfstate-554631440137 |
+Para que GitHub Actions ejecute `plan` o `apply` sin guardar claves de AWS, falta configurar:
 
-### Flujo de validación
+1. En AWS, un proveedor de identidad OIDC para `token.actions.githubusercontent.com` y un rol de IAM cuya política de confianza solo acepte este repositorio (y las ramas o entornos autorizados).
+2. En GitHub (`Settings → Secrets and variables → Actions`), las variables `AWS_REGION` (por ejemplo `us-east-2`), `AWS_ROLE_ARN` y `TF_STATE_BUCKET`.
+3. En el workflow, `permissions: id-token: write` y el paso `aws-actions/configure-aws-credentials` con `role-to-assume: ${{ vars.AWS_ROLE_ARN }}`; después `aws sts get-caller-identity` y `terraform init` con el backend S3.
 
-El workflow de validación debe comprobar, según su configuración:
-
-1. Descarga del repositorio.
-2. Disponibilidad de las variables requeridas.
-3. Autenticación con AWS mediante OIDC.
-4. Identidad de la cuenta autenticada con `aws sts get-caller-identity`.
-5. Inicialización del backend de Terraform.
-6. Validación de la configuración con `terraform validate`.
-
-### Despliegue y destrucción
-
-Para desplegar un entorno manualmente:
-
-```powershell
-cd envs\dev
-terraform init
-terraform plan
-terraform apply
-```
-
-Para destruirlo después de realizar las pruebas:
-
-```powershell
-terraform destroy
-```
+Hasta entonces, el despliegue se hace a mano como se explica en [Despliegue](#despliegue-powershell).

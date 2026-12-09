@@ -23,7 +23,7 @@ data "aws_availability_zones" "available" {
 locals {
   name       = "${var.project}-${var.environment}"
   azs        = slice(data.aws_availability_zones.available.names, 0, 2)
-  nat_n      = var.single_nat_gateway ? 1 : 2
+  nat_n      = var.enable_nat_gateway ? (var.single_nat_gateway ? 1 : 2) : 0
   region     = data.aws_region.current.name
   account_id = data.aws_caller_identity.current.account_id
 
