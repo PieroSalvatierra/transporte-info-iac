@@ -193,7 +193,7 @@ GitHub Actions obtiene **credenciales temporales** asumiendo un rol de IAM con s
 `bootstrap/` crea:
 
 - El proveedor OIDC `token.actions.githubusercontent.com` (audiencia `sts.amazonaws.com`).
-- El rol `transporte-info-github-actions`, que **solo** pueden asumir los workflows de `PieroSalvatierra/transporte-info-iac` en las ramas `main` y `development` o en pull requests (`github_branches` y `github_allow_pull_requests` en `bootstrap/variables.tf`).
+- El rol `transporte-info-github-actions`, que **solo** pueden asumir los workflows de `PieroSalvatierra/transporte-info-iac` (condición `StringLike` sobre el claim `sub`, en sus dos formatos: `repo:PieroSalvatierra/transporte-info-iac:*` y `repo:PieroSalvatierra@295412619/transporte-info-iac@1411375223:*`). Para restringirlo más, usa `github_subject_patterns` en `bootstrap/variables.tf`.
 - Permisos del rol: `ReadOnlyAccess` (lo que necesita `plan`) y, en el bucket del estado, leer el estado y crear/borrar solo el `.tflock`. **No puede crear, modificar ni borrar recursos.**
 
 ### Configurar GitHub
@@ -207,6 +207,23 @@ En `Settings → Secrets and variables → Actions → Variables`, crea:
 | `AWS_REGION` | `us-east-2` (opcional; es el valor por defecto) |
 
 Haz un push a `development` o lanza el workflow a mano: el job `terraform-plan` muestra `aws sts get-caller-identity` con el rol asumido y el plan de cada entorno.
+
+### Si falla con "Not authorized to perform sts:AssumeRoleWithWebIdentity"
+
+AWS rechaza el token porque su claim `sub` no coincide con la política de confianza del rol. El job `terraform-plan` tiene un paso **Claims del token OIDC (diagnóstico)** que muestra el `sub` real que envía GitHub (nunca el token). Compáralo con:
+
+```powershell
+aws iam get-role --role-name transporte-info-github-actions --query Role.AssumeRolePolicyDocument
+```
+
+GitHub puede enviar el `sub` en dos formatos, y el rol acepta ambos:
+
+| Formato | Ejemplo de `sub` |
+|---|---|
+| Clásico | `repo:PieroSalvatierra/transporte-info-iac:ref:refs/heads/main` |
+| Con IDs inmutables (el que usa este repo) | `repo:PieroSalvatierra@295412619/transporte-info-iac@1411375223:ref:refs/heads/main` |
+
+Los IDs (`295412619` del propietario y `1411375223` del repositorio) están en `github_owner_id` y `github_repository_id` de `bootstrap/variables.tf`. Si mueves el repositorio a otra cuenta o lo vuelves a crear, los IDs cambian: cópialos del `sub` que muestra el paso de diagnóstico y ejecuta `terraform apply` en `bootstrap/`. Si el `sub` tiene otro formato (plantilla personalizada), cópialo en `github_subject_patterns` dentro de `bootstrap/terraform.tfvars`.
 
 ### Si la cuenta de laboratorio no permite OIDC
 
