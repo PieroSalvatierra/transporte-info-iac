@@ -1,3 +1,4 @@
+
 name: Transporte Info - Validación
 
 run-name: ${{ github.actor }} está validando transporte-info-iac
@@ -16,19 +17,23 @@ permissions:
   contents: read
 
 env:
-  TF_VERSION: 1.11.4
+  TF_VERSION: "1.11.4"
 
 jobs:
+  # 1. Validar Terraform en los tres entornos
   terraform-validate:
     name: Terraform fmt y validate (${{ matrix.env }})
     runs-on: ubuntu-latest
+
     strategy:
       fail-fast: false
       matrix:
         env: [dev, qa, prod]
+
     defaults:
       run:
         working-directory: envs/${{ matrix.env }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -47,9 +52,11 @@ jobs:
       - name: Terraform validate
         run: terraform validate
 
+  # 2. Ejecutar pruebas automatizadas de las Lambdas
   pruebas-lambdas:
     name: Pruebas de las Lambdas
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -62,42 +69,61 @@ jobs:
       - name: Ejecutar pruebas
         run: node tests/run.js
 
-  # terraform plan contra AWS con credenciales temporales por OIDC (sin claves).
-  # Solo corre si existen las variables AWS_ROLE_ARN y TF_STATE_BUCKET en
-  # Settings → Secrets and variables → Actions → Variables. Para desactivarlo,
-  # basta con borrar AWS_ROLE_ARN.
+  # 3. Conectarse a AWS mediante OIDC y ejecutar Terraform Plan
   terraform-plan:
     name: Terraform plan (${{ matrix.env }})
-    needs: terraform-validate
-    # Se salta en pull requests desde forks: GitHub no les da token OIDC.
-    if: vars.AWS_ROLE_ARN != '' && vars.TF_STATE_BUCKET != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+
+    needs:
+      - terraform-validate
+      - pruebas-lambdas
+
+    # No ejecutar en pull requests: evita asumir el rol
+    # desde eventos que pueden no estar autorizados por AWS.
+    if: >-
+      github.event_name != 'pull_request' &&
+      vars.AWS_ROLE_ARN != '' &&
+      vars.TF_STATE_BUCKET != ''
+
     runs-on: ubuntu-latest
+
     permissions:
       contents: read
-      id-token: write # necesario para pedir el token OIDC
+      id-token: write
+
     strategy:
       fail-fast: false
       matrix:
         env: [dev, qa, prod]
+
     defaults:
       run:
         working-directory: envs/${{ matrix.env }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      # Diagnóstico: muestra los claims del token OIDC (sub, aud, ref…) que
-      # GitHub envía a AWS. Solo imprime el contenido decodificado, nunca el
-      # token, y un token sin firma no sirve para entrar a AWS.
+      # Diagnóstico de los claims OIDC
       - name: Claims del token OIDC (diagnóstico)
+        env:
+          ACTIONS_ID_TOKEN_REQUEST_TOKEN: ${{ secrets.ACTIONS_ID_TOKEN_REQUEST_TOKEN }}
+          ACTIONS_ID_TOKEN_REQUEST_URL: ${{ env.ACTIONS_ID_TOKEN_REQUEST_URL }}
         run: |
-          TOKEN=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+          TOKEN=$(curl -sSf \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r '.value')
+
           echo "::add-mask::$TOKEN"
+
           PAYLOAD=$(echo "$TOKEN" | cut -d. -f2 | tr '_-' '/+')
-          while [ $(( ${#PAYLOAD} % 4 )) -ne 0 ]; do PAYLOAD="$PAYLOAD="; done
+
+          while [ $(( ${#PAYLOAD} % 4 )) -ne 0 ]; do
+            PAYLOAD="$PAYLOAD="
+          done
+
           echo "$PAYLOAD" | base64 -d | jq '{sub, aud, iss, ref, environment, repository, repository_owner, event_name, job_workflow_ref}'
 
+      # Autenticación temporal con AWS
       - name: Credenciales de AWS por OIDC
         uses: aws-actions/configure-aws-credentials@v6
         with:
@@ -105,6 +131,7 @@ jobs:
           aws-region: ${{ vars.AWS_REGION || 'us-east-2' }}
           role-session-name: gha-${{ github.run_id }}-${{ matrix.env }}
 
+      # Comprobar la identidad autenticada
       - name: Identidad autenticada
         run: aws sts get-caller-identity
 
@@ -113,8 +140,12 @@ jobs:
         with:
           terraform_version: ${{ env.TF_VERSION }}
 
+      # Inicializar el backend remoto S3
       - name: Terraform init (backend S3)
-        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+        run: >-
+          terraform init -input=false
+          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
 
+      # Generar el plan sin aplicar cambios
       - name: Terraform plan
         run: terraform plan -input=false -no-color
