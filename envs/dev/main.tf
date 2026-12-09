@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.5.0"
+  required_version = ">= 1.11.0" # use_lockfile (bloqueo nativo en S3) es estable desde 1.11
 
   required_providers {
     aws = {
@@ -12,13 +12,17 @@ terraform {
     }
   }
 
-  # Estado local por defecto (cada entorno tiene su propio terraform.tfstate).
-  # Para estado remoto, crea un bucket S3 y descomenta:
-  # backend "s3" {
-  #   bucket = "<tu-bucket-de-estado>"
-  #   key    = "transporte-info/dev/terraform.tfstate"
-  #   region = "us-east-2"
-  # }
+  # Estado remoto en S3 con bloqueo nativo (archivo .tflock, sin DynamoDB).
+  # El bucket se crea con bootstrap/ y se pasa al iniciar, para no escribir aquí
+  # el ID de la cuenta:
+  #   terraform init -backend-config="bucket=transporte-info-tfstate-<ID-de-cuenta>"
+  # Para trabajar con estado local, ver "Estado local (plan B)" en el README.
+  backend "s3" {
+    key          = "transporte-info/dev/terraform.tfstate"
+    region       = "us-east-2"
+    encrypt      = true
+    use_lockfile = true
+  }
 }
 
 provider "aws" {

@@ -1,54 +1,108 @@
-  name: Transporte Info - Validación
+name: Transporte Info - Validación
 
-  run-name: ${{ github.actor }} está validando transporte-info-iac
+run-name: ${{ github.actor }} está validando transporte-info-iac
 
-  on:
-    push:
-      branches:
-        - development
-    workflow_dispatch:
+on:
+  push:
+    branches:
+      - main
+      - development
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
 
-  permissions:
-    contents: read
+permissions:
+  contents: read
 
-  jobs:
-    terraform-validate:
-      name: Terraform fmt, init y validate (dev)
-      runs-on: ubuntu-latest
-      environment: dev
-      defaults:
-        run:
-          working-directory: envs/dev
-      steps:
-        - name: Checkout repository
-          uses: actions/checkout@v6
+env:
+  TF_VERSION: 1.11.4
 
-        - name: Instalar Terraform
-          uses: hashicorp/setup-terraform@v3
-          with:
-            terraform_version: 1.11.4
+jobs:
+  terraform-validate:
+    name: Terraform fmt y validate (${{ matrix.env }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [dev, qa, prod]
+    defaults:
+      run:
+        working-directory: envs/${{ matrix.env }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
 
-        - name: Terraform fmt
-          run: terraform fmt -check -recursive ../../
+      - name: Instalar Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
 
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive ../../
 
-        - name: Terraform init (sin backend)
-          run: terraform init -backend=false
+      - name: Terraform init (sin backend)
+        run: terraform init -backend=false -input=false
 
-        - name: Terraform validate
-          run: terraform validate
+      - name: Terraform validate
+        run: terraform validate
 
-    pruebas-lambdas:
-      name: Pruebas de las Lambdas
-      runs-on: ubuntu-latest
-      steps:
-        - name: Checkout repository
-          uses: actions/checkout@v6
+  pruebas-lambdas:
+    name: Pruebas de las Lambdas
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
 
-        - name: Instalar Node.js 24
-          uses: actions/setup-node@v4
-          with:
-            node-version: 24
+      - name: Instalar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
 
-        - name: Ejecutar pruebas
-          run: node tests/run.js
+      - name: Ejecutar pruebas
+        run: node tests/run.js
+
+  # terraform plan contra AWS con credenciales temporales por OIDC (sin claves).
+  # Solo corre si existen las variables AWS_ROLE_ARN y TF_STATE_BUCKET en
+  # Settings → Secrets and variables → Actions → Variables. Para desactivarlo,
+  # basta con borrar AWS_ROLE_ARN.
+  terraform-plan:
+    name: Terraform plan (${{ matrix.env }})
+    needs: terraform-validate
+    # Se salta en pull requests desde forks: GitHub no les da token OIDC.
+    if: vars.AWS_ROLE_ARN != '' && vars.TF_STATE_BUCKET != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # necesario para pedir el token OIDC
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [dev, qa, prod]
+    defaults:
+      run:
+        working-directory: envs/${{ matrix.env }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Credenciales de AWS por OIDC
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-2' }}
+          role-session-name: gha-${{ github.run_id }}-${{ matrix.env }}
+
+      - name: Identidad autenticada
+        run: aws sts get-caller-identity
+
+      - name: Instalar Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Terraform init (backend S3)
+        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      - name: Terraform plan
+        run: terraform plan -input=false -no-color
