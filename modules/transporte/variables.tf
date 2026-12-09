@@ -30,8 +30,14 @@ variable "private_subnet_cidrs" {
   type        = list(string)
 }
 
+variable "enable_nat_gateway" {
+  description = "Crea NAT Gateways. Las Lambdas solo usan los VPC Endpoints (su security group no permite otra salida), así que el NAT no se usa y por defecto no se crea."
+  type        = bool
+  default     = false
+}
+
 variable "single_nat_gateway" {
-  description = "true = un solo NAT Gateway (ahorro, usado en DEV). false = uno por AZ (alta disponibilidad)."
+  description = "Solo si enable_nat_gateway = true. true = un solo NAT Gateway (ahorro). false = uno por AZ (alta disponibilidad)."
   type        = bool
   default     = false
 }
