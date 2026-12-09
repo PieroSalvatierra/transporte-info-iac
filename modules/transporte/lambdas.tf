@@ -1,5 +1,5 @@
 # Las 4 funciones comparten un único paquete (lambdas/src) y se distinguen por el handler.
-# El runtime nodejs24.x ya incluye el AWS SDK v3, así que no hay que instalar dependencias.
+# El runtime nodejs22.x ya incluye el AWS SDK v3, así que no hay que instalar dependencias.
 data "archive_file" "src" {
   type        = "zip"
   source_dir  = "${var.lambda_source_root}/src"
@@ -19,7 +19,7 @@ resource "aws_lambda_function" "this" {
   function_name    = "${local.name}-${each.key}"
   description      = each.value.description
   role             = aws_iam_role.lambda[each.key].arn
-  runtime          = "nodejs24.x"
+  runtime          = "nodejs22.x" # nodejs24.x exige el provider AWS 6.x
   handler          = "${each.key}.handler"
   architectures    = ["x86_64"]
   memory_size      = each.value.memory
