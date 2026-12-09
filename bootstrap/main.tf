@@ -37,12 +37,22 @@ locals {
   account_id   = data.aws_caller_identity.current.account_id
   state_bucket = "${var.project}-tfstate-${local.account_id}"
 
+  # El claim "sub" puede llegar en dos formatos, según la configuración de GitHub:
+  #   clásico:          repo:PieroSalvatierra/transporte-info-iac:ref:refs/heads/main
+  #   IDs inmutables:   repo:PieroSalvatierra@295412619/transporte-info-iac@1411375223:ref:refs/heads/main
+  github_owner     = split("/", var.github_repository)[0]
+  github_repo_name = split("/", var.github_repository)[1]
+  github_repo_prefixes = concat(
+    ["repo:${var.github_repository}"],
+    var.github_owner_id != "" && var.github_repository_id != "" ? ["repo:${local.github_owner}@${var.github_owner_id}/${local.github_repo_name}@${var.github_repository_id}"] : []
+  )
+
   # Desde qué workflows puede GitHub Actions asumir el rol (claim "sub").
   # Por defecto, cualquier workflow de este repositorio: el rol es de solo lectura.
   github_subjects = distinct(concat(
-    length(var.github_subject_patterns) > 0 ? var.github_subject_patterns : ["repo:${var.github_repository}:*"],
-    [for b in var.github_branches : "repo:${var.github_repository}:ref:refs/heads/${b}"],
-    var.github_allow_pull_requests ? ["repo:${var.github_repository}:pull_request"] : []
+    length(var.github_subject_patterns) > 0 ? var.github_subject_patterns : [for p in local.github_repo_prefixes : "${p}:*"],
+    flatten([for p in local.github_repo_prefixes : [for b in var.github_branches : "${p}:ref:refs/heads/${b}"]]),
+    var.github_allow_pull_requests ? [for p in local.github_repo_prefixes : "${p}:pull_request"] : []
   ))
 }
 
