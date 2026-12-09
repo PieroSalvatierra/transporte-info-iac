@@ -27,14 +27,27 @@ variable "github_repository" {
   default     = "PieroSalvatierra/transporte-info-iac"
 }
 
-variable "github_branches" {
-  description = "Ramas cuyos workflows pueden asumir el rol."
+variable "github_subject_patterns" {
+  description = <<-EOT
+    Valores aceptados del claim "sub" del token OIDC (admiten * y ?). Vacío =
+    cualquier workflow de github_repository ("repo:<propietario>/<repo>:*"), que
+    cubre ramas, pull requests y environments. Si el repositorio usa una plantilla
+    de "sub" personalizada, copia aquí el sub que muestra el paso de diagnóstico
+    del CI. Para restringir a una rama, pon solo esa, por ejemplo
+    ["repo:PieroSalvatierra/transporte-info-iac:ref:refs/heads/main"].
+  EOT
   type        = list(string)
-  default     = ["main", "development"]
+  default     = []
+}
+
+variable "github_branches" {
+  description = "Ramas cuyos workflows pueden asumir el rol (se suman a github_subject_patterns)."
+  type        = list(string)
+  default     = []
 }
 
 variable "github_allow_pull_requests" {
-  description = "Permite asumir el rol desde workflows de pull requests (no aplica a forks: GitHub no les da token OIDC)."
+  description = "Añade el sub de pull requests (\"repo:<repo>:pull_request\"). Solo hace falta si github_subject_patterns no usa el comodín."
   type        = bool
-  default     = true
+  default     = false
 }

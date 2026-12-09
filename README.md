@@ -193,7 +193,7 @@ GitHub Actions obtiene **credenciales temporales** asumiendo un rol de IAM con s
 `bootstrap/` crea:
 
 - El proveedor OIDC `token.actions.githubusercontent.com` (audiencia `sts.amazonaws.com`).
-- El rol `transporte-info-github-actions`, que **solo** pueden asumir los workflows de `PieroSalvatierra/transporte-info-iac` en las ramas `main` y `development` o en pull requests (`github_branches` y `github_allow_pull_requests` en `bootstrap/variables.tf`).
+- El rol `transporte-info-github-actions`, que **solo** pueden asumir los workflows de `PieroSalvatierra/transporte-info-iac` (condición `StringLike` sobre el claim `sub` = `repo:PieroSalvatierra/transporte-info-iac:*`). Para restringirlo más, usa `github_subject_patterns` en `bootstrap/variables.tf`.
 - Permisos del rol: `ReadOnlyAccess` (lo que necesita `plan`) y, en el bucket del estado, leer el estado y crear/borrar solo el `.tflock`. **No puede crear, modificar ni borrar recursos.**
 
 ### Configurar GitHub
@@ -207,6 +207,16 @@ En `Settings → Secrets and variables → Actions → Variables`, crea:
 | `AWS_REGION` | `us-east-2` (opcional; es el valor por defecto) |
 
 Haz un push a `development` o lanza el workflow a mano: el job `terraform-plan` muestra `aws sts get-caller-identity` con el rol asumido y el plan de cada entorno.
+
+### Si falla con "Not authorized to perform sts:AssumeRoleWithWebIdentity"
+
+AWS rechaza el token porque su claim `sub` no coincide con la política de confianza del rol. El job `terraform-plan` tiene un paso **Claims del token OIDC (diagnóstico)** que muestra el `sub` real que envía GitHub (nunca el token). Compáralo con:
+
+```powershell
+aws iam get-role --role-name transporte-info-github-actions --query Role.AssumeRolePolicyDocument
+```
+
+Si el `sub` no empieza por `repo:PieroSalvatierra/transporte-info-iac:` (por ejemplo, porque el repositorio tiene una plantilla de `sub` personalizada), cópialo en `github_subject_patterns` dentro de `bootstrap/terraform.tfvars` y ejecuta `terraform apply` en `bootstrap/`.
 
 ### Si la cuenta de laboratorio no permite OIDC
 

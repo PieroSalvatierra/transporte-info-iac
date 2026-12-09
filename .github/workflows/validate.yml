@@ -86,6 +86,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      # Diagnóstico: muestra los claims del token OIDC (sub, aud, ref…) que
+      # GitHub envía a AWS. Solo imprime el contenido decodificado, nunca el
+      # token, y un token sin firma no sirve para entrar a AWS.
+      - name: Claims del token OIDC (diagnóstico)
+        run: |
+          TOKEN=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r '.value')
+          echo "::add-mask::$TOKEN"
+          PAYLOAD=$(echo "$TOKEN" | cut -d. -f2 | tr '_-' '/+')
+          while [ $(( ${#PAYLOAD} % 4 )) -ne 0 ]; do PAYLOAD="$PAYLOAD="; done
+          echo "$PAYLOAD" | base64 -d | jq '{sub, aud, iss, ref, environment, repository, repository_owner, event_name, job_workflow_ref}'
+
       - name: Credenciales de AWS por OIDC
         uses: aws-actions/configure-aws-credentials@v6
         with:

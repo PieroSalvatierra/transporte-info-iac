@@ -37,11 +37,13 @@ locals {
   account_id   = data.aws_caller_identity.current.account_id
   state_bucket = "${var.project}-tfstate-${local.account_id}"
 
-  # Desde qué ramas o eventos puede GitHub Actions asumir el rol.
-  github_subjects = concat(
+  # Desde qué workflows puede GitHub Actions asumir el rol (claim "sub").
+  # Por defecto, cualquier workflow de este repositorio: el rol es de solo lectura.
+  github_subjects = distinct(concat(
+    length(var.github_subject_patterns) > 0 ? var.github_subject_patterns : ["repo:${var.github_repository}:*"],
     [for b in var.github_branches : "repo:${var.github_repository}:ref:refs/heads/${b}"],
     var.github_allow_pull_requests ? ["repo:${var.github_repository}:pull_request"] : []
-  )
+  ))
 }
 
 # ── 1. Bucket del estado remoto ──────────────────────────────────────────────
@@ -160,9 +162,9 @@ data "aws_iam_policy_document" "github_assume" {
       values   = ["sts.amazonaws.com"]
     }
 
-    # Solo este repositorio y solo las ramas/eventos autorizados.
+    # Solo este repositorio. StringLike admite comodines en el sub.
     condition {
-      test     = "StringEquals"
+      test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
       values   = local.github_subjects
     }
