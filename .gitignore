@@ -4,3 +4,10 @@
 crash.log
 .build/
 node_modules/
+
+# Plan B de estado local (ver README) y configuración de backend personal
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+backend.hcl
