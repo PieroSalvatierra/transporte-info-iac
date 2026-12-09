@@ -221,9 +221,15 @@ resource "aws_iam_role_policy" "github_state" {
         Resource = "${aws_s3_bucket.state.arn}/${var.project}/*"
       },
       {
-        Sid      = "Lockfile"
-        Effect   = "Allow"
-        Action   = ["s3:PutObject", "s3:DeleteObject"]
+        Sid = "Lockfile"
+        Effect = "Allow"
+
+        Action = [
+          "s3:GetObject",
+          "s3:PutObject",
+          "s3:DeleteObject"
+        ]
+        
         Resource = "${aws_s3_bucket.state.arn}/${var.project}/*.tflock"
       }
     ]
