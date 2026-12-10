@@ -36,7 +36,9 @@ lambdas/src/          Código Node.js 22 de las 4 funciones (sin dependencias: u
 frontend/             Web estática (index.html, app.js, styles.css); Terraform genera config.js con las URLs reales
 scripts/              crear-usuarios y probar (PowerShell y bash)
 tests/run.js          Pruebas de las Lambdas con AWS simulado (node tests/run.js)
-docs/                 Diagrama y guía de evidencias
+bootstrap/            Bucket del estado remoto y rol OIDC de GitHub Actions (una vez por cuenta)
+.github/workflows/    CI: formato, validate, pruebas y plan en los 3 entornos
+docs/                 Diagrama, guía de evidencias (EVIDENCIAS.md) y estimación de costos (COSTOS.md)
 ```
 
 | | DEV | QA | PROD |
@@ -46,6 +48,8 @@ docs/                 Diagrama y guía de evidencias
 | Límite del API | 50 rps | 500 rps | 2 000 rps |
 | TTL de incidentes | 3 días | 7 días | 14 días |
 | Retención de logs | 7 días | 14 días | 30 días |
+| Datos de ejemplo | Sí | Sí | No |
+| Costo estimado al mes ([detalle](docs/COSTOS.md)) | ≈ 67 USD | ≈ 104 USD | ≈ 110 USD |
 
 Todos los recursos se llaman `transporte-info-<entorno>-…`, así que los tres entornos pueden convivir en la misma cuenta.
 
@@ -72,6 +76,8 @@ terraform output
 
 Salidas útiles: `web_url` (la web), `api_url`, `login_url`, `account_id`.
 
+El orden de promoción (dev → qa → prod con un plan guardado) y las capturas que pide la entrega están en [docs/EVIDENCIAS.md](docs/EVIDENCIAS.md).
+
 ### Usuarios de prueba
 
 Cualquiera puede registrarse como pasajero desde la web. Los roles **conductor** y **empresa** solo los asigna un administrador:
@@ -81,7 +87,7 @@ cd ..\..             # raíz del proyecto
 .\scripts\crear-usuarios.ps1 -Env dev
 ```
 
-Crea `pasajero.dev@ejemplo.pe`, `conductor.dev@ejemplo.pe` y `empresa.dev@ejemplo.pe` (contraseña `Transporte2026`). En bash: `./scripts/crear-usuarios.sh dev`.
+Crea `pasajero.dev@ejemplo.pe`, `conductor.dev@ejemplo.pe` y `empresa.dev@ejemplo.pe` con la contraseña `Transporte2026`, o con la que pases en `-Password` (recomendado fuera de DEV; usa la misma en `probar.ps1`). En bash: `./scripts/crear-usuarios.sh dev`.
 
 ### Probar
 
@@ -108,9 +114,22 @@ El bucket del estado y el rol de `bootstrap/` **no se destruyen** con los entorn
 
 - CloudFront tarda varios minutos en eliminarse.
 - Las Lambdas en VPC dejan interfaces de red que AWS libera con retraso: si `destroy` falla con `DependencyViolation` (subred o grupo de seguridad), **espera 15–20 minutos y vuelve a ejecutar `terraform destroy`**.
-- Verifica en la consola que no queden VPC, endpoints ni la distribución de CloudFront (y NAT Gateways / Elastic IPs si activaste `enable_nat_gateway`).
+- Verifica en la consola que no queden VPC, NAT Gateways, Elastic IPs, endpoints ni la distribución de CloudFront.
 
-> **Costo:** los Interface Endpoints de SQS y SNS cobran por hora aunque no haya tráfico (y cada NAT Gateway, ~0,045 USD/h, si lo activas). Despliega un entorno a la vez y destrúyelo al terminar.
+## Costos
+
+Estimación mensual en us-east-2 con precios de AWS de diciembre de 2026 (detalle, supuestos y fuentes en [docs/COSTOS.md](docs/COSTOS.md)):
+
+| Entorno | Fijo (24/7) | Consumo estimado | Total al mes | Por hora encendido |
+|---|---:|---:|---:|---:|
+| DEV (1 NAT) | 66,20 USD | 0,44 USD | ≈ 66,64 USD | ≈ 0,09 USD |
+| QA (2 NAT) | 102,70 USD | 0,96 USD | ≈ 103,66 USD | ≈ 0,14 USD |
+| PROD (2 NAT) | 102,70 USD | 6,85 USD | ≈ 109,55 USD | ≈ 0,14 USD |
+
+- Más del 97 % es **costo fijo**: cada NAT Gateway (0,045 USD/h) con su IPv4 pública (0,005 USD/h) y los Interface Endpoints de SQS y SNS (0,01 USD/h por zona, 4 en total). Se cobra aunque no haya tráfico.
+- Lo serverless (Lambda, API Gateway, DynamoDB on-demand, SQS, SNS, CloudFront, S3, Cognito hasta 10 000 MAU) cuesta centavos con el tráfico de un curso.
+- Con `enable_nat_gateway = false` el total baja a ≈ 30 USD (DEV), ≈ 31 USD (QA) y ≈ 37 USD (PROD) sin cambiar el funcionamiento.
+- **Despliega un entorno a la vez y destrúyelo al terminar.**
 
 ## Cambios y decisiones respecto al diagrama
 
@@ -123,6 +142,15 @@ El bucket del estado y el rol de `bootstrap/` **no se destruyen** con los entorn
 - **Listado de rutas** con `Scan` de DynamoDB: adecuado para un catálogo pequeño; para miles de rutas se usaría un índice por zona.
 - Las Lambdas comparten un solo paquete y se diferencian por el *handler* (`consulta.handler`, …), cada una con su propio rol de **mínimo privilegio**.
 - Correos de Cognito con el envío por defecto (límite de 50 al día).
+
+## Estado del proyecto
+
+| Parte | Qué se hizo |
+|---|---|
+| 1. Estado remoto y OIDC | `bootstrap/` con el bucket `transporte-info-tfstate-<cuenta>` (bloqueo nativo) y el rol `transporte-info-github-actions`, que acepta el `sub` clásico y el de IDs inmutables |
+| 2. CI | `validate.yml`: formato, `validate`, pruebas de las Lambdas y `terraform plan` por OIDC en los 3 entornos |
+| 3. Despliegue | DEV (99 recursos), QA (101) y PROD (98) desplegados y probados el 9-dic-2026 con `probar.ps1`, la web y los logs del notificador; después se destruyeron para no generar costos |
+| 4. Costos y documentación | [docs/COSTOS.md](docs/COSTOS.md) y este README |
 
 ## Seguridad
 
