@@ -1,4 +1,4 @@
-# Guía de evidencias para el PDF de entrega
+# Guía de evidencias  
 
 El PDF debe llevar, con **fecha/hora visible** y **datos de la cuenta** (ID de cuenta y usuario/rol en la esquina superior derecha de la consola):
 
